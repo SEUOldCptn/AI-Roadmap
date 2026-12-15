@@ -58,6 +58,7 @@ class ModernMiniGPT(nn.Module):
         hidden_dim: int = None,
         norm_eps: float = 1e-6,
         rope_base: float = 10000.0,
+        gradient_checkpointing: bool = False,
     ):
         super().__init__()
         self.vocab_size = vocab_size
@@ -67,6 +68,7 @@ class ModernMiniGPT(nn.Module):
         self.n_layers = n_layers
         self.max_seq_len = max_seq_len
         self.tie_weights = tie_weights
+        self.gradient_checkpointing = gradient_checkpointing
 
         self.token_emb = nn.Embedding(vocab_size, d_model)
         self.blocks = nn.ModuleList(
@@ -127,12 +129,24 @@ class ModernMiniGPT(nn.Module):
         x = self.token_emb(idx)
         for i, block in enumerate(self.blocks):
             cache = kv_caches[i] if kv_caches is not None else None
-            x = block(
-                x,
-                start_pos=start_pos,
-                kv_cache=cache,
-                use_sdpa=use_sdpa,
-                position_ids=position_ids,
-            )
+            if self.gradient_checkpointing and self.training:
+                x = torch.utils.checkpoint.checkpoint(
+                    block,
+                    x,
+                    start_pos=start_pos,
+                    kv_cache=cache,
+                    use_sdpa=use_sdpa,
+                    position_ids=position_ids,
+                    use_reentrant=False,
+                )
+            else:
+
+                x = block(
+                    x,
+                    start_pos=start_pos,
+                    kv_cache=cache,
+                    use_sdpa=use_sdpa,
+                    position_ids=position_ids,
+                )
         x = self.norm_f(x)
         return self.lm_head(x)
